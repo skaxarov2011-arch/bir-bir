@@ -1,169 +1,282 @@
-// Fayl manzili: app/messages/page.js
 "use client";
 
-import { useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, MessageCircle, Send, User } from "lucide-react";
+import { Send, MessageSquare, ArrowLeft, Phone } from "lucide-react";
 import TopBar from "@/components/layout/TopBar";
 import Navbar from "@/components/layout/Navbar";
 import Footer from "@/components/layout/Footer";
+import { useListings } from "@/context/ListingsContext";
+import { useAuth } from "@/context/AuthContext";
+import { useLanguage } from "@/context/LanguageContext";
+import { formatUzPhone } from "@/utils/phoneMask";
 
-const initialChats = [
-  {
-    id: 1,
-    seller: "Alisher (Zamonaviy stol)",
-    lastTime: "14:20",
-    messages: [
-      { id: 101, fromMe: false, text: "Assalomu alaykum! Stol hali sotuvda." },
-      { id: 102, fromMe: true, text: "Salom! Narxini biroz tushirib berasizmi?" },
-    ],
-  },
-  {
-    id: 2,
-    seller: "Madina (Yuz uchun tonik)",
-    lastTime: "Kecha",
-    messages: [
-      { id: 201, fromMe: false, text: "Yetkazib berish xizmati Samarqand bo'ylab bor." },
-    ],
-  },
-];
+function MessagesContent() {
+  const searchParams = useSearchParams();
 
-export default function MessagesPage() {
-  const [chats, setChats] = useState(initialChats);
-  const [activeChatId, setActiveChatId] = useState(initialChats[0].id);
+  const listingsContext = useListings() || {};
+  const messages = Array.isArray(listingsContext.messages)
+    ? listingsContext.messages
+    : [];
+  const sendMessage = listingsContext.sendMessage || (() => {});
+
+  const auth = useAuth() || {};
+  const user = auth.user || null;
+
+  const langContext = useLanguage() || {};
+  const lang = langContext.lang || "uz";
+  const t = langContext.t || {};
+
+  const paramListingId = searchParams?.get("listingId") || "general";
+  const paramTitle = searchParams?.get("title") || "";
+  const paramSellerName = searchParams?.get("sellerName") || "";
+  const paramSellerPhone = searchParams?.get("sellerPhone") || "";
+
+  const [activeThreadId, setActiveThreadId] = useState(paramListingId);
   const [text, setText] = useState("");
 
-  const activeChat = chats.find((c) => c.id === activeChatId) || chats[0];
+  useEffect(() => {
+    if (paramListingId) {
+      setActiveThreadId(paramListingId);
+    }
+  }, [paramListingId]);
+
+  const threads = useMemo(() => {
+    const map = new Map();
+
+    if (paramListingId && paramListingId !== "general") {
+      map.set(paramListingId, {
+        listingId: paramListingId,
+        listingTitle: paramTitle || t.seller || "E’lon bo‘yicha suhbat",
+        sellerName: paramSellerName || t.seller || "Sotuvchi",
+        sellerPhone: paramSellerPhone || "",
+        lastText: "",
+        lastTime: "",
+        count: 0,
+      });
+    }
+
+    for (const msg of messages) {
+      const key = msg.listingId || "general";
+      const existing = map.get(key);
+      map.set(key, {
+        listingId: key,
+        listingTitle:
+          msg.listingTitle ||
+          existing?.listingTitle ||
+          t.generalChat ||
+          "Umumiy suhbat",
+        sellerName:
+          msg.sellerName || existing?.sellerName || t.seller || "Sotuvchi",
+        sellerPhone: msg.sellerPhone || existing?.sellerPhone || "",
+        lastText: msg.text || "",
+        lastTime: msg.time || "",
+        count: (existing?.count || 0) + 1,
+      });
+    }
+
+    if (map.size === 0) {
+      map.set("general", {
+        listingId: "general",
+        listingTitle: t.generalChat || "Umumiy suhbat",
+        sellerName: "birbir",
+        sellerPhone: "",
+        lastText: "",
+        lastTime: "",
+        count: 0,
+      });
+    }
+
+    return Array.from(map.values());
+  }, [
+    messages,
+    paramListingId,
+    paramTitle,
+    paramSellerName,
+    paramSellerPhone,
+    t,
+  ]);
+
+  const activeThread = useMemo(() => {
+    return (
+      threads.find((th) => String(th.listingId) === String(activeThreadId)) ||
+      threads[0]
+    );
+  }, [threads, activeThreadId]);
+
+  const threadMessages = useMemo(() => {
+    const currentKey = activeThread?.listingId || "general";
+    return messages.filter((m) => (m.listingId || "general") === currentKey);
+  }, [messages, activeThread]);
 
   const handleSend = (e) => {
     e.preventDefault();
-    if (!text.trim() || !activeChat) return;
+    const cleanText = text.trim();
+    if (!cleanText) return;
 
-    const newMsg = {
-      id: Date.now(),
-      fromMe: true,
-      text: text.trim(),
-    };
+    sendMessage({
+      listingId: activeThread?.listingId || "general",
+      listingTitle:
+        activeThread?.listingTitle || t.generalChat || "Umumiy suhbat",
+      sellerName: activeThread?.sellerName || t.seller || "Sotuvchi",
+      sellerPhone: activeThread?.sellerPhone || "",
+      senderName: user?.name || t.guest || "Mehmon",
+      text: cleanText,
+    });
 
-    setChats((prev) =>
-      prev.map((chat) =>
-        chat.id === activeChat.id
-          ? {
-              ...chat,
-              lastTime: "Hozir",
-              messages: [...chat.messages, newMsg],
-            }
-          : chat
-      )
-    );
     setText("");
   };
 
   return (
-    <div className="min-h-screen bg-[#fafafa] flex flex-col">
-      <TopBar />
-      <Navbar />
+    <main className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-6 py-8">
+      <Link
+        href="/"
+        className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-900 mb-5"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        {t.backHome || "Bosh sahifaga qaytish"}
+      </Link>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6 pb-14">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-sm text-gray-600 hover:text-[#c8007d] mb-4 transition"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Bosh sahifaga qaytish</span>
-        </Link>
+      <h1 className="text-2xl font-extrabold text-gray-900 mb-6">
+        {t.messages || "Xabarlar"}
+      </h1>
 
-        <div className="flex items-center gap-2.5 mb-5">
-          <MessageCircle className="w-6 h-6 text-[#c8007d]" />
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">
-            Xabarlar
-          </h1>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-12 bg-white rounded-2xl border border-gray-200 overflow-hidden min-h-[440px]">
-          {/* Chap panel: Suhbatlar ro'yxati */}
-          <div className="md:col-span-4 border-b md:border-b-0 md:border-r border-gray-200 divide-y divide-gray-100">
-            {chats.map((chat) => {
-              const lastMsg = chat.messages[chat.messages.length - 1];
-              const isSelected = chat.id === activeChat?.id;
-              return (
-                <button
-                  key={chat.id}
-                  type="button"
-                  onClick={() => setActiveChatId(chat.id)}
-                  className={`w-full text-left p-4 flex items-start gap-3 cursor-pointer transition ${
-                    isSelected ? "bg-[#fff0f8]" : "hover:bg-gray-50"
-                  }`}
-                >
-                  <div className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center shrink-0">
-                    <User className="w-5 h-5 text-[#c8007d]" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-gray-900 truncate">
-                        {chat.seller}
-                      </p>
-                      <span className="text-[11px] text-gray-400 shrink-0">
-                        {chat.lastTime}
-                      </span>
-                    </div>
-                    <p className="text-xs text-gray-500 truncate mt-0.5">
-                      {lastMsg?.text}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* O'ng panel: Yozishma oynasi */}
-          <div className="md:col-span-8 flex flex-col justify-between">
-            <div className="p-4 border-b border-gray-100 font-semibold text-sm text-gray-900">
-              {activeChat?.seller}
-            </div>
-
-            <div className="flex-1 p-4 space-y-3 overflow-y-auto max-h-[320px] bg-[#fafafa]">
-              {activeChat?.messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex ${msg.fromMe ? "justify-end" : "justify-start"}`}
-                >
-                  <div
-                    className={`max-w-[75%] px-3.5 py-2 rounded-2xl text-sm ${
-                      msg.fromMe
-                        ? "bg-[#c8007d] text-white rounded-br-sm"
-                        : "bg-white border border-gray-200 text-gray-800 rounded-bl-sm"
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5 bg-white rounded-3xl border border-gray-100 overflow-hidden shadow-xs min-h-[460px]">
+        {/* Suhbatlar ro'yxati */}
+        <aside className="border-b md:border-b-0 md:border-r border-gray-100 p-3 space-y-1.5 bg-[#fcfcfd]">
+          {threads.map((th) => {
+            const isActive =
+              String(th.listingId) === String(activeThread?.listingId);
+            return (
+              <button
+                key={th.listingId}
+                type="button"
+                onClick={() => setActiveThreadId(th.listingId)}
+                className={`w-full text-left p-3 rounded-2xl transition cursor-pointer ${
+                  isActive
+                    ? "bg-pink-50 border border-[#c8007d]/30"
+                    : "hover:bg-gray-100/70 border border-transparent"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p
+                    className={`text-xs font-bold line-clamp-1 ${
+                      isActive ? "text-[#c8007d]" : "text-gray-900"
                     }`}
                   >
-                    {msg.text}
-                  </div>
+                    {th.listingTitle}
+                  </p>
+                  {th.lastTime && (
+                    <span className="text-[10px] text-gray-400 shrink-0">
+                      {th.lastTime}
+                    </span>
+                  )}
                 </div>
-              ))}
+                <p className="text-[11px] text-gray-500 mt-0.5 line-clamp-1">
+                  {th.lastText || th.sellerName}
+                </p>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Faol suhbat oynasi */}
+        <section className="md:col-span-2 flex flex-col justify-between">
+          <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-extrabold text-gray-900">
+                {activeThread?.listingTitle ||
+                  t.generalChat ||
+                  "Umumiy suhbat"}
+              </h2>
+              <p className="text-xs text-gray-500">
+                {activeThread?.sellerName || t.seller || "Sotuvchi"}
+              </p>
             </div>
 
-            <form
-              onSubmit={handleSend}
-              className="p-3 border-t border-gray-200 bg-white flex items-center gap-2"
-            >
-              <input
-                type="text"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="Xabar yozing..."
-                className="flex-1 rounded-xl border border-gray-200 px-3.5 py-2 text-sm outline-none focus:border-[#c8007d]"
-              />
-              <button
-                type="submit"
-                className="bg-[#c8007d] hover:bg-[#ad006b] text-white p-2.5 rounded-xl cursor-pointer transition"
-                aria-label="Yuborish"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </form>
+            {activeThread?.sellerPhone && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-xl">
+                <Phone className="w-3.5 h-3.5 text-[#c8007d]" />
+                {formatUzPhone(activeThread.sellerPhone)}
+              </span>
+            )}
           </div>
-        </div>
-      </main>
 
+          <div className="flex-1 p-5 space-y-3 overflow-y-auto max-h-[340px]">
+            {threadMessages.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center py-12">
+                <div className="w-11 h-11 rounded-full bg-pink-50 text-[#c8007d] flex items-center justify-center mb-2.5">
+                  <MessageSquare className="w-5 h-5" />
+                </div>
+                <p className="text-xs font-medium text-gray-500">
+                  {t.noMessages ||
+                    "Hali xabarlar yo‘q. Birinchi xabarni yozing!"}
+                </p>
+              </div>
+            ) : (
+              threadMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className="bg-[#f8f8f9] rounded-2xl px-4 py-3 max-w-[85%] ml-auto border border-gray-100"
+                >
+                  <div className="flex items-center justify-between gap-3 mb-1">
+                    <span className="text-[11px] font-bold text-[#c8007d]">
+                      {msg.senderName || t.guest || "Mehmon"}
+                    </span>
+                    <span className="text-[10px] text-gray-400">
+                      {msg.time}
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-gray-800 whitespace-pre-line">
+                    {msg.text}
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
+
+          <form
+            onSubmit={handleSend}
+            className="p-3.5 border-t border-gray-100 flex items-center gap-2.5 bg-white"
+          >
+            <input
+              type="text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={
+                t.messagePlaceholder || "Xabar matnini yozing..."
+              }
+              className="flex-1 bg-[#f3f3f4] focus:bg-white border border-transparent focus:border-[#c8007d]/40 rounded-xl px-4 py-2.5 text-xs sm:text-sm focus:outline-none transition"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 bg-[#c8007d] hover:bg-[#ad006b] text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl transition cursor-pointer shrink-0"
+            >
+              <Send className="w-4 h-4" />
+              <span>{t.send || "Yuborish"}</span>
+            </button>
+          </form>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+export default function MessagesPage() {
+  return (
+    <div className="min-h-screen bg-[#fafafa] text-gray-900 flex flex-col">
+      <TopBar />
+      <Navbar />
+      <Suspense
+        fallback={
+          <div className="flex-1 max-w-[1160px] w-full mx-auto px-4 sm:px-6 py-10 text-xs text-gray-500">
+            ...
+          </div>
+        }
+      >
+        <MessagesContent />
+      </Suspense>
       <Footer />
     </div>
   );
